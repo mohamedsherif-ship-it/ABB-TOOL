@@ -45,7 +45,7 @@ table{border-collapse:collapse;width:100%;font-size:13px}th,td{border:1px solid 
 
 <section class="card on" id="c-notes">
  <h2>General Notes</h2>
- <p class="hint">What we applied in this project, one note per line (TXT, DOCX or XLSX). When a spec clause relates to a note, the note is added next to our response.</p>
+ <p class="hint">What we applied in this project, one note per line (TXT, DOCX or XLSX). When a spec clause matches a note (for example a note \"Full neutral MDB\" and a clause asking for a full neutral), the response becomes <b>Comply</b> and the note is shown beside it. A note that starts with No / Not / Except / Without is copied as the response instead.</p>
  <label class="drop" id="d-notes"><input type="file" id="f-notes" accept=".txt,.docx,.xlsx"><span id="n-notes">Click to choose the General Notes file</span></label>
  <div class="row"><button class="btn" data-go="spec">Next</button></div>
 </section>
@@ -81,8 +81,8 @@ table{border-collapse:collapse;width:100%;font-size:13px}th,td{border:1px solid 
 
 <section class="card" id="c-read">
  <h2>Read Specs</h2>
- <p class="hint">Upload a specification (text-based PDF). No compliance here: it lists the requirements of the spec, each one in short form. Files never leave your computer.</p>
- <label class="drop" id="d-rd"><input type="file" id="f-rd" accept=".pdf"><span id="n-rd">Click to choose the Specs PDF</span></label>
+ <p class="hint">Upload a specification: PDF, scanned PDF (read with OCR) or Word .docx. No compliance here: it lists the requirements of the spec, each one in short form. Files never leave your computer.</p>
+ <label class="drop" id="d-rd"><input type="file" id="f-rd" accept=".pdf,.docx"><span id="n-rd">Click to choose the specs (PDF, scanned PDF or Word .docx)</span></label>
  <div class="row"><button class="btn" id="go-rd">Analyze specs</button><span id="busy-rd" class="sum"></span></div>
  <progress id="prog-rd" max="100" value="0"></progress>
  <div class="err" id="err-rd"></div>
@@ -229,16 +229,28 @@ function matchClause(text,cons){
   return null;
 }
 /* general notes: attached when the clause contains most of the note's distinctive words */
+function canon(s){
+  return ' '+(s||'').toLowerCase()
+   .replace(/\bmain distribution (?:boards?|panels?)\b|\bmdbs?\b/g,' mdb ')
+   .replace(/\bsub[- ]?main distribution (?:boards?|panels?)\b|\bsmdbs?\b/g,' smdb ')
+   .replace(/\bmotor control cent(?:re|er)s?\b|\bmccs?\b/g,' mcc ')
+   .replace(/\bfull(?:y)?(?:[- ](?:size[d]?|rated|rating|capacity))?\s+neutral|\bneutral(?!\s+(?:protect\w*|unprotect\w*|pole)\b)[^.;]{0,40}\b(?:full|same (?:size|capacity|cross[- ]section|rating)|equal to (?:the )?phase|100\s?%\s*(?:rated|rating|size|sized|capacity))|\b100\s?%\s*neutral/g,m=>' '+m+' fullneutral ')
+   .replace(/\bdistribution boards?\b|\bdbs\b/g,' db ')+' ';
+}
+const NEG_NOTE=/^\s*(no|not|except|excluding|excluded|without|n\/a|na\b|exception|deviation|only)\b/i;
+const CANONT=new Set(['mdb','smdb','mcc','db','fullneutral']);
+const stem=w=>w.length>3?w.replace(/(?:es|s)$/,''):w;
+const idfv=w=>{if(CANONT.has(w))return 7;let v=IDX.idf.get(w);if(v===undefined)v=IDX.idf.get(w+'s');if(v===undefined)v=IDX.idf.get(w+'es');return v===undefined?7:v};
 function makeNotes(list){
-  const out=[];for(const n of list){const t=new Set(tokens(n).filter(w=>(IDX.idf.get(w)||0)>3.2&&w.length>2));if(t.size)out.push({n,t})}
+  const out=[];for(const n of list){const t=new Set(tokens(canon(n)).map(stem).filter(w=>CANONT.has(w)||(idfv(w)>3.2&&w.length>2)));if(t.size)out.push({n,t,req:[...t].filter(w=>CANONT.has(w))})}
   return out;
 }
 function findNote(notes,text){
-  if(!notes.length)return null;const ct=new Set(tokens(text));let best=null;
-  for(const {n,t} of notes){let sh=0,shn=0,tot=0,mx=0;for(const w of t){const v=IDX.idf.get(w)||1;tot+=v;if(ct.has(w)){sh+=v;shn++;mx=Math.max(mx,v)}}
+  if(!notes.length)return null;const ct=new Set(tokens(canon(text)).map(stem));let best=null;
+  for(const {n,t,req} of notes){if(req.some(w=>!ct.has(w)))continue;let sh=0,shn=0,tot=0,mx=0;for(const w of t){const v=idfv(w);tot+=v;if(ct.has(w)){sh+=v;shn++;mx=Math.max(mx,v)}}
     const sc=tot?sh/tot:0;
-    if((shn>=2&&sc>=0.5)||(shn===1&&t.size<=2&&sc>=0.6&&mx>6)){if(!best||sc>best.sc)best={n,sc}}}
-  return best&&best.n;
+    if(req.length?sc>=0.6:(t.size<=3?shn===t.size:(shn>=2&&sc>=0.5))){if(!best||sc>best.sc)best={n,sc}}}
+  return best;
 }
 
 /* ============================== notes file reading ============================== */
@@ -277,7 +289,7 @@ function groupLines(items,tol){
   return out.filter(l=>l.text).sort((a,b)=>a.top-b.top);
 }
 function median(a){if(!a.length)return 12;const s=a.slice().sort((x,y)=>x-y),m=s.length>>1;return s.length%2?s[m]:(s[m-1]+s[m])/2}
-function clausesFromLines(lines,bullets){
+function clausesFromLines(lines,bullets,aggr){
   if(!lines.length)return[];
   const gaps=[];for(let i=1;i<lines.length;i++){const g=lines[i].top-lines[i-1].top;if(g>0&&g<40)gaps.push(g)}
   const med=median(gaps),cl=[];let cur=null;
@@ -285,6 +297,7 @@ function clausesFromLines(lines,bullets){
     if(!cur)nw=true;else{const p=lines[i-1],gap=l.top-p.top;
       if(START.test(l.text))nw=true;
       else if(bullets.some(b=>Math.abs(b.cy-(l.top+l.bottom)/2)<7&&b.x1<=l.x0+3))nw=true;
+      else if(aggr&&/[\.:;]$/.test(p.text)&&/^[A-Z(]/.test(l.text))nw=true;
       else if(gap>1.55*med)nw=true;
       else if(Math.abs(l.x0-p.x0)>10&&/[\.:]$/.test(p.text)&&l.x0>=p.x0-1&&/^[A-Z]/.test(l.text))nw=true}
     if(nw){cur={top:l.top,bottom:l.bottom,lines:[l.text]};cl.push(cur)}else{cur.lines.push(l.text);cur.bottom=l.bottom}});
@@ -312,9 +325,27 @@ async function pageBullets(page,H){
         add(ctm[0]*px+ctm[2]*py+ctm[4],ctm[1]*px+ctm[3]*py+ctm[5],ctm[0]*sx,ctm[3]*sy)}}}
   return out;
 }
-async function parseSpec(buf,onProg){
+let OCRW=null;
+async function getOcr(){
+  if(OCRW)return OCRW;
+  if(!window.Tesseract)await loadScript('https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js');
+  OCRW=await Tesseract.createWorker('eng');return OCRW;
+}
+function ocrLines(data,S){
+  let ls=data.lines;
+  if(!ls&&data.blocks){ls=[];for(const b of data.blocks)for(const p of (b.paragraphs||[]))for(const l of (p.lines||[]))ls.push(l)}
+  return (ls||[]).map(l=>({top:l.bbox.y0/S,bottom:l.bbox.y1/S,x0:l.bbox.x0/S,x1:l.bbox.x1/S,text:(l.text||'').replace(/\s+/g,' ').trim().replace(/^[^A-Za-z0-9(\u0600-\u06ff]+\s*/,'').replace(/^(?:[£€©®¢§&|]+\s?[A-Za-z0-9]?|E[3B]|[Ee]\])\s+(?=[A-Z(])/,'')})).filter(l=>l.text);
+}
+async function ocrPage(page){
+  const S=2,vp=page.getViewport({scale:S}),cv=document.createElement('canvas');cv.width=Math.ceil(vp.width);cv.height=Math.ceil(vp.height);
+  const ctx=cv.getContext('2d');ctx.fillStyle='#fff';ctx.fillRect(0,0,cv.width,cv.height);
+  await page.render({canvasContext:ctx,canvas:cv,viewport:vp}).promise;
+  const w=await getOcr();const r=await w.recognize(cv);cv.width=cv.height=0;return ocrLines(r.data,S);
+}
+async function parseSpec(buf,onProg,opts){
+  opts=opts||{};
   const pdf=await PDFJS.getDocument({data:new Uint8Array(buf.slice(0)),isEvalSupported:false,useSystemFonts:true}).promise;
-  const n=pdf.numPages,all=[],scanned=[],sizes=[];
+  const n=pdf.numPages,all=[],scanned=[],sizes=[],ocrPages=[];let ocrErr='';
   for(let p=1;p<=n;p++){
     const page=await pdf.getPage(p),vp=page.getViewport({scale:1}),H=vp.height,W=vp.width;sizes.push([W,H]);
     const tc=await page.getTextContent();const items=[];
@@ -322,13 +353,72 @@ async function parseSpec(buf,onProg){
       const fs=Math.hypot(it.transform[2],it.transform[3])||it.height||10,x=it.transform[4],y=it.transform[5];
       items.push({s:it.str,x,w:it.width,base:H-y,top:H-y-fs*0.85,bottom:H-y+fs*0.2})}
     const keep=items.filter(i=>i.top>62&&i.top<H*0.935);
-    if(keep.length<15&&!items.length)scanned.push(p);
-    let bl=[];try{bl=await pageBullets(page,H)}catch(e){}
-    const cl=clausesFromLines(groupLines(keep,2.5),bl);
+    let cl;
+    if(items.length<5&&opts.ocr&&!ocrErr){
+      try{if(opts.onOcr)opts.onOcr(p,n);const ls=(await ocrPage(page)).filter(l=>l.top>62&&l.top<H*0.935).sort((a,b)=>a.top-b.top);
+        cl=clausesFromLines(ls,[],true);ocrPages.push(p)}
+      catch(e){ocrErr=e.message||String(e);scanned.push(p);cl=[]}
+    }else{
+      if(keep.length<15&&!items.length)scanned.push(p);
+      let bl=[];try{bl=await pageBullets(page,H)}catch(e){}
+      cl=clausesFromLines(groupLines(keep,2.5),bl);
+    }
     for(const c of cl)all.push({page:p,top:c.top,bottom:c.bottom,text:c.text,lines:c.lines});
     if(onProg&&p%3===0){onProg(p,n);await tick()}
   }
-  numberClauses(all);return{clauses:all,scanned,pages:n,sizes};
+  numberClauses(all);return{clauses:all,scanned,pages:n,sizes,ocrPages,ocrErr};
+}
+
+
+/* ============================== Word (.docx) reader ============================== */
+function romanOf(n){const m=[[1000,'m'],[900,'cm'],[500,'d'],[400,'cd'],[100,'c'],[90,'xc'],[50,'l'],[40,'xl'],[10,'x'],[9,'ix'],[5,'v'],[4,'iv'],[1,'i']];let s='';for(const [v,r] of m)while(n>=v){s+=r;n-=v}return s}
+function fmtNum(v,f){
+  switch(f){case 'upperLetter':return String.fromCharCode(65+((v-1)%26));case 'lowerLetter':return String.fromCharCode(97+((v-1)%26));
+    case 'upperRoman':return romanOf(v).toUpperCase();case 'lowerRoman':return romanOf(v);case 'decimalZero':return (v<10?'0':'')+v;default:return ''+v}
+}
+async function parseDocx(buf){
+  const z=await JSZip.loadAsync(buf),f=z.file('word/document.xml');
+  if(!f)throw new Error('this is not a valid .docx file');
+  const P=s=>new DOMParser().parseFromString(s,'application/xml'),W='http://schemas.openxmlformats.org/wordprocessingml/2006/main';
+  const doc=P(await f.async('string')),nf=z.file('word/numbering.xml'),sf=z.file('word/styles.xml');
+  const num=nf?P(await nf.async('string')):null,sty=sf?P(await sf.async('string')):null;
+  const g=(el,n)=>Array.from(el.getElementsByTagNameNS(W,n)),at=(el,n)=>el?(el.getAttributeNS(W,n)||el.getAttribute('w:'+n)):null;
+  const kid=(el,n)=>el?Array.from(el.children).find(c=>c.localName===n):null;
+  const abs={},nums={},styles={};
+  if(num){for(const a of g(num,'abstractNum')){const id=at(a,'abstractNumId');abs[id]={};
+      for(const l of g(a,'lvl')){const il=+at(l,'ilvl');abs[id][il]={fmt:at(kid(l,'numFmt'),'val')||'decimal',text:at(kid(l,'lvlText'),'val')||'',start:kid(l,'start')?+at(kid(l,'start'),'val'):1}}}
+    for(const n of g(num,'num')){const id=at(n,'numId');nums[id]={abs:at(kid(n,'abstractNumId'),'val'),ov:{}};
+      for(const o of g(n,'lvlOverride')){const so=kid(o,'startOverride');if(so)nums[id].ov[+at(o,'ilvl')]=+at(so,'val')}}}
+  if(sty){for(const s of g(sty,'style')){const id=at(s,'styleId'),ppr=kid(s,'pPr'),np=kid(ppr,'numPr');
+      styles[id]={based:at(kid(s,'basedOn'),'val'),num:np&&kid(np,'numId')?at(kid(np,'numId'),'val'):null,ilvl:np&&kid(np,'ilvl')?+at(kid(np,'ilvl'),'val'):null}}}
+  const styleNum=id=>{let s=styles[id],d=0;while(s&&d++<12){if(s.num!==null)return[s.num,s.ilvl||0];s=styles[s.based]}return null};
+  const cnt={};const startOf=(nid,L)=>{const nn=nums[nid];if(!nn)return 1;if(nn.ov[L]!==undefined)return nn.ov[L];const d=(abs[nn.abs]||{})[L];return d?d.start:1};
+  function label(nid,L){
+    const nn=nums[nid];if(!nn)return '';const defs=abs[nn.abs]||{},def=defs[L];if(!def)return '';
+    const c=cnt[nid]||(cnt[nid]=[]);for(let i=0;i<L;i++)if(c[i]===undefined)c[i]=startOf(nid,i);
+    c[L]=(c[L]===undefined?startOf(nid,L)-1:c[L])+1;c.length=L+1;
+    if(def.fmt==='bullet')return '\u2022';
+    return def.text.replace(/%(\d)/g,(m,k)=>{const lv=+k-1,d=defs[lv];return fmtNum(c[lv]===undefined?startOf(nid,lv):c[lv],d?d.fmt:'decimal')}).trim();
+  }
+  const body=doc.getElementsByTagNameNS(W,'body')[0],all=[];let page=1;
+  for(const p of g(body,'p')){
+    let txt='',start=null;
+    for(const el of p.getElementsByTagName('*')){const ln=el.localName;
+      if(ln==='lastRenderedPageBreak'||(ln==='br'&&at(el,'type')==='page')){if(start===null)page++;else page++}
+      else if(ln==='t'){if(start===null&&el.textContent.trim())start=page;txt+=el.textContent}
+      else if(ln==='tab'||(ln==='br'&&at(el,'type')!=='page'))txt+=' '}
+    txt=txt.replace(/\s+/g,' ').trim();
+    const ppr=kid(p,'pPr');let nid=null,L=0;const np=kid(ppr,'numPr');
+    if(np&&kid(np,'numId')){nid=at(kid(np,'numId'),'val');L=kid(np,'ilvl')?+at(kid(np,'ilvl'),'val'):0}
+    else{const ps=kid(ppr,'pStyle'),sn=ps?styleNum(at(ps,'val')):null;if(sn){nid=sn[0];L=sn[1]}}
+    let lab='';if(nid&&nid!=='0'&&txt)lab=label(nid,L);
+    if(txt.length<2)continue;
+    const full=(lab?lab+' ':'')+txt;
+    all.push({page:start===null?page:start,top:0,bottom:0,text:full,lines:[full]});
+  }
+  numberClauses(all);
+  const pages=Math.max(1,...all.map(c=>c.page));
+  return{clauses:all,scanned:[],pages,sizes:[],ocrPages:[],ocrErr:''};
 }
 
 /* ============================== outputs ============================== */
@@ -337,7 +427,7 @@ function wrapText(font,text,size,maxw){
   const out=[];let line='';for(const w of text.split(/\s+/)){const t=line?line+' '+w:w;
     if(font.widthOfTextAtSize(t,size)<=maxw||!line)line=t;else{out.push(line);line=w}}
   if(line)out.push(line);return out}
-function finalText(r){return r.response?(r.note?r.response+' Note: '+r.note:r.response):(r.note?'Note: '+r.note:'')}
+function finalText(r){if(r.match==='General Note')return NEG_NOTE.test(r.note)?r.response:'Comply. (Note: '+r.note+')';return r.response||''}
 
 async function buildPdf(buf,rows,sizes){
   const {PDFDocument,StandardFonts,rgb}=PDFLib;
@@ -378,7 +468,7 @@ function sheetXml(rows,widths,freeze){
 }
 async function buildXlsx(rows,meta){
   const hd=['Point No.','Page','Specification Clause','Our Response','Match Type','Source (Consultant)','Score','Matched Reference Clause (from database)','Project General Note'];
-  const MS={'Same consultant':5,'Other consultants':6,'No match':7};
+  const MS={'Same consultant':5,'Other consultants':6,'No match':7,'General Note':11};
   const data=[hd.map(h=>({v:h,s:1}))];
   for(const r of rows){if(r.text.split(/\s+/).length<MIN_WORDS)continue;
     const resp=r.response||(r.match==='No match'?'REVIEW - no similar clause found':'');
@@ -387,7 +477,7 @@ async function buildXlsx(rows,meta){
   const tot=data.length-1,cnt=k=>data.slice(1).filter(d=>d[4].v===k).length;
   const sum=[[{v:'Spec file',s:2},{v:meta.spec,s:2}],[{v:'Consultant',s:2},{v:meta.consultant,s:2}],[{v:'Pages',s:2},{v:meta.pages,s:8}],
     [{v:'Clauses analysed',s:2},{v:tot,s:8}],[{v:'Same consultant',s:2},{v:cnt('Same consultant'),s:8}],
-    [{v:'Other consultants',s:2},{v:cnt('Other consultants'),s:8}],[{v:'No match',s:2},{v:cnt('No match'),s:8}]];
+    [{v:'General Note',s:2},{v:cnt('General Note'),s:8}],[{v:'Other consultants',s:2},{v:cnt('Other consultants'),s:8}],[{v:'No match',s:2},{v:cnt('No match'),s:8}]];
   return packXlsx(data,[11,6,70,45,17,28,7,55,40],sum,[24,60],'Compliance','Summary');
 }
 async function packXlsx(data,w1,sum,w2,n1,n2){
@@ -396,10 +486,10 @@ async function packXlsx(data,w1,sum,w2,n1,n2){
   const wrap='<alignment vertical="top" wrapText="1"/>';
   const styles=`<?xml version="1.0" encoding="UTF-8" standalone="yes"?><styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
 <fonts count="4"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><color rgb="FFFFFFFF"/><name val="Calibri"/></font><font><b/><sz val="11"/><color rgb="FFC00000"/><name val="Calibri"/></font><font><b/><sz val="11"/><color rgb="FF0044CC"/><name val="Calibri"/></font></fonts>
-<fills count="7"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill>${fill('1F3864')}${fill('E2F0D9')}${fill('FFF2CC')}${fill('F8CBAD')}${fill('CFE8FF')}</fills>
+<fills count="8"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill>${fill('1F3864')}${fill('E2F0D9')}${fill('FFF2CC')}${fill('F8CBAD')}${fill('CFE8FF')}${fill('E4DFEC')}</fills>
 <borders count="2"><border><left/><right/><top/><bottom/><diagonal/></border>${bd}</borders>
 <cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>
-<cellXfs count="11"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>
+<cellXfs count="12"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>
 <xf fontId="1" fillId="2" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf>
 <xf fontId="0" fillId="0" borderId="1" xfId="0" applyBorder="1" applyAlignment="1">${wrap}</xf>
 <xf fontId="2" fillId="0" borderId="1" xfId="0" applyFont="1" applyBorder="1" applyAlignment="1">${wrap}</xf>
@@ -409,7 +499,8 @@ async function packXlsx(data,w1,sum,w2,n1,n2){
 <xf fontId="0" fillId="5" borderId="1" xfId="0" applyFill="1" applyBorder="1" applyAlignment="1">${wrap}</xf>
 <xf fontId="0" fillId="0" borderId="1" xfId="0" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="top"/></xf>
 <xf fontId="0" fillId="6" borderId="1" xfId="0" applyFill="1" applyBorder="1" applyAlignment="1">${wrap}</xf>
-<xf fontId="0" fillId="6" borderId="1" xfId="0" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="top"/></xf></cellXfs></styleSheet>`;
+<xf fontId="0" fillId="6" borderId="1" xfId="0" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="top"/></xf>
+<xf fontId="0" fillId="7" borderId="1" xfId="0" applyFill="1" applyBorder="1" applyAlignment="1">${wrap}</xf></cellXfs></styleSheet>`;
   const z=new JSZip();
   z.file('[Content_Types].xml','<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/><Override PartName="/xl/worksheets/sheet2.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/></Types>');
   z.file('_rels/.rels','<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>');
@@ -434,12 +525,15 @@ $('#go').onclick=async()=>{
     if(nf){progress(12,'Reading General Notes…');try{notesList=await readNotes(nf)}catch(e){throw new Error('Could not read General Notes: '+e.message)}}
     const buf=await sf.arrayBuffer();
     progress(15,'Reading specs…');
-    let parsed;try{parsed=await parseSpec(buf,(p,n)=>progress(15+Math.round(35*p/n),`Reading specs… page ${p}/${n}`))}
+    let parsed;try{parsed=await parseSpec(buf,(p,n)=>progress(15+Math.round(35*p/n),`Reading specs… page ${p}/${n}`),{ocr:true,onOcr:(p,n)=>progress(15+Math.round(35*p/n),`OCR on scanned page ${p}/${n} (takes a few seconds per page)…`)})}
     catch(e){throw new Error('Could not read the specs PDF: '+e.message)}
     const cons=$('#cons').value,notes=makeNotes(notesList),rows=parsed.clauses;
     for(let i=0;i<rows.length;i++){const r=rows[i];Object.assign(r,{response:'',source:'',match:'',score:0,note:'',ref:''});
       if(r.text.split(/\s+/).length>=MIN_WORDS){const m=matchClause(r.text,cons);if(m)Object.assign(r,m);else r.match='No match';
-        const nt=findNote(notes,r.text);if(nt)r.note=nt}
+        const nt=findNote(notes,r.text);
+        if(nt){r.note=nt.n;r.noteScore=nt.sc;
+          if(NEG_NOTE.test(nt.n)){r.response=nt.n;r.match='General Note';r.source='General Notes';r.score=nt.sc}
+          else{r.response='Comply.';r.match='General Note';r.source='General Notes';r.score=nt.sc}}}
       if(i%15===0){progress(50+Math.round(30*i/rows.length),'Matching clauses…');await tick()}}
     progress(82,'Building PDF…');await tick();
     const pdfBytes=await buildPdf(buf,rows,parsed.sizes);
@@ -452,8 +546,8 @@ $('#go').onclick=async()=>{
     $('#dl-pdf').href=LAST.pdf;$('#dl-pdf').download=base+'_Compliance.pdf';
     $('#dl-xlsx').href=LAST.xl;$('#dl-xlsx').download=base+'_Compliance.xlsx';
     const tot=rows.filter(r=>r.text.split(/\s+/).length>=MIN_WORDS),c=k=>tot.filter(r=>r.match===k).length;
-    $('#stats').innerHTML=`<div><b>${tot.length}</b>clauses analysed</div><div><b>${c('Same consultant')}</b>same consultant</div><div><b>${c('Other consultants')}</b>other consultants</div><div><b style="color:var(--red)">${c('No match')}</b>need review</div>`;
-    $('#warn').textContent=parsed.scanned.length?`Pages with no readable text (scanned?): ${parsed.scanned.slice(0,15).join(', ')}`:'';
+    $('#stats').innerHTML=`<div><b>${tot.length}</b>clauses analysed</div><div><b>${c('Same consultant')}</b>same consultant</div><div><b>${c('General Note')}</b>from general notes</div><div><b>${c('Other consultants')}</b>other consultants</div><div><b style="color:var(--red)">${c('No match')}</b>need review</div>`;
+    $('#warn').textContent=parsed.ocrErr?('OCR could not run: '+parsed.ocrErr+' (internet is needed to load the OCR engine).'):parsed.ocrPages.length?('OCR was used on '+parsed.ocrPages.length+' scanned page(s). Check numbers and dimensions against the original.'):parsed.scanned.length?`Pages with no readable text (scanned?): ${parsed.scanned.slice(0,15).join(', ')}`:'';
     ['pdf','xlsx'].forEach(t=>{const b=$('#tab-'+t);b.disabled=false;b.classList.add('done');b.querySelector('b').textContent='ready'});
     window.__rows=rows;show('pdf');
   }catch(e){$('#err').textContent=e.message||String(e)}
@@ -580,7 +674,10 @@ $('#go-rd').onclick=async()=>{
   try{
     pr(3,'Loading engine…');await tick();await loadLibs();
     const buf=await f.arrayBuffer();let parsed;
-    try{parsed=await parseSpec(buf,(p,n)=>pr(5+Math.round(85*p/n),`Reading… page ${p}/${n}`))}catch(e){throw new Error('Could not read the PDF: '+e.message)}
+    const ext=f.name.split('.').pop().toLowerCase();
+    if(ext==='doc')throw new Error('Old .doc files are not supported: open it in Word and Save As .docx (or PDF).');
+    try{parsed=ext==='docx'?await parseDocx(buf):await parseSpec(buf,(p,n)=>pr(5+Math.round(85*p/n),`Reading… page ${p}/${n}`),{ocr:true,onOcr:(p,n)=>pr(5+Math.round(85*p/n),`OCR on scanned page ${p}/${n} (a few seconds per page)…`)})}
+    catch(e){throw new Error('Could not read the file: '+e.message)}
     pr(95,'Summarizing…');await tick();
     RD=requirementsOf(parsed.clauses);
     const cats={};RD.forEach(r=>cats[r.cat]=(cats[r.cat]||0)+1);
@@ -591,8 +688,10 @@ $('#go-rd').onclick=async()=>{
     const data=[hd.map(h=>({v:h,s:1}))].concat(RD.map(r=>{const h=r.hot;return [{v:r.point_no,s:h?9:2},{v:r.page,s:h?10:8},{v:r.cat,s:h?9:2},{v:h?'★ '+r.why:'',s:h?9:2},{v:r.req,s:h?9:2},{v:r.full.slice(0,1500),s:h?9:2}]}));
     const xl=await packXlsx(data,[11,6,16,34,80,90],[[{v:'Spec file',s:2},{v:f.name,s:2}],[{v:'Requirements',s:2},{v:RD.length,s:8}],[{v:'Price-critical (light blue)',s:2},{v:RD.filter(r=>r.hot).length,s:8}]],[24,60],'Requirements','Summary');
     if(RDURL)URL.revokeObjectURL(RDURL);RDURL=URL.createObjectURL(xl);
-    $('#rd-xl').href=RDURL;$('#rd-xl').download=f.name.replace(/\.pdf$/i,'')+'_Requirements.xlsx';
-    if(parsed.scanned.length)$('#err-rd').textContent='Pages with no readable text (scanned?): '+parsed.scanned.slice(0,15).join(', ');
+    $('#rd-xl').href=RDURL;$('#rd-xl').download=f.name.replace(/\.(pdf|docx)$/i,'')+'_Requirements.xlsx';
+    if(parsed.ocrErr)$('#err-rd').textContent='OCR could not run: '+parsed.ocrErr+' (internet is needed to load the OCR engine, only for scanned PDFs).';
+    else if(parsed.ocrPages.length)$('#err-rd').textContent='OCR was used on '+parsed.ocrPages.length+' scanned page(s): check numbers and dimensions against the original.';
+    else if(parsed.scanned.length)$('#err-rd').textContent='Pages with no readable text: '+parsed.scanned.slice(0,15).join(', ');
   }catch(e){$('#err-rd').textContent=e.message||String(e)}
   finally{$('#go-rd').disabled=false;$('#busy-rd').textContent='';P.style.display='none'}
 };
