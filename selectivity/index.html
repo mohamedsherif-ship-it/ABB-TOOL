@@ -53,7 +53,7 @@ async function getBytes(k){const s=atob(EMB[DB[k]]),u=new Uint8Array(s.length);f
 const MODEL=/\b(X\s?T\s?[1-7]|E\s?[1-6]\s?\.\s?2)[A-Z]\b|\b(S\s?20[0-4]M?|S\s?30[0-4]P|S\s?80[0-4][BCNSP])\b/gi; // XT/E count only with the short-circuit letter (E2.2N, XT5S, E6.2H ...)
 // XT5N/XT5S/XT5H/XT5L => XT5 , E1.2C => E1.2 , S201/S203 => S200 , S301P => S300P , S801C => S800C ...
 function canon(b){b=b.toUpperCase().replace(/\s+/g,"");return b.replace(/^S20[0-4](M?)$/,"S200$1").replace(/^S30[0-4]P$/,"S300P").replace(/^S80[0-4]([BCNSP])$/,"S800$1")}
-function models(t){t=t.split("\n").filter(l=>!/accessor|shunt|release|motor|interlock|auxiliary/i.test(l)).join(" ");const s=[];for(const m of t.matchAll(MODEL)){const b=canon(m[1]||m[3]);if(!s.includes(b))s.push(b)}return s}
+function models(t){t=t.split("\n").filter(l=>!/accessor|shunt|release|motor|interlock|auxiliary/i.test(l)).join(" ");const s=[];for(const m of t.matchAll(MODEL)){const b=canon(m[1]||m[2]);if(!s.includes(b))s.push(b)}return s}
 async function pageTexts(bytes){
   const pdf=await pdfjsLib.getDocument({data:bytes.slice()}).promise,out=[];
   for(let i=1;i<=pdf.numPages;i++){
