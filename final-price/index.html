@@ -11,14 +11,25 @@ button,.btn{background:var(--ac);color:#fff;border:0;border-radius:8px;padding:9
 table{border-collapse:collapse;width:100%;font-size:13px}th,td{border-bottom:1px solid var(--bd);padding:5px 8px;text-align:left}td:nth-child(n+5){text-align:right}th{color:var(--mu)}
 .w{overflow-x:auto}details{border:1px solid var(--bd);border-radius:8px;margin:8px 0;padding:6px 10px}summary{cursor:pointer;font-weight:600}summary span{color:var(--mu);font-weight:400;font-size:13px}
 tr.m td{background:var(--hl)}tr.b td{font-weight:700}.rt{display:flex;gap:12px;flex-wrap:wrap}.rt label{font-size:12px;color:var(--mu)}.rt input{display:block;width:110px;padding:6px;border:1px solid var(--bd);border-radius:6px;background:var(--bg);color:var(--fg)}
-input[type=file]{margin:8px 0}[hidden]{display:none!important}</style>
+input[type=file]{margin:8px 0}.tabs{display:flex;gap:8px;margin:14px 0}.tab{background:var(--cd);color:var(--fg);border:1px solid var(--bd)}.tab.on{background:var(--ac);color:#fff}select{padding:6px;border:1px solid var(--bd);border-radius:6px;background:var(--bg);color:var(--fg)}[hidden]{display:none!important}</style>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script><script src="https://cdnjs.cloudflare.com/ajax/libs/exceljs/4.4.0/exceljs.min.js"></script></head><body><main>
 <h1>Final Price Tool</h1><div class="mu" id="dbl"></div>
-<div class="card"><b>1. Upload your material list (Excel)</b><br><span class="mu">Columns needed: SUPPLIERCODE, Quantity. Optional: DESCRIPTION, SERIAL, TABLECODE.</span><br><input type="file" id="mat" accept=".xls,.xlsx"></div>
+<div class="tabs"><button class="tab on" id="tabm">Material pricing</button><button class="tab" id="taba">Panel pricing (Analysis)</button><button class="tab" id="tabc">Commercial offer</button></div>
+<div id="tmat"><div class="card"><b>1. Upload your material list (Excel)</b><br><span class="mu">Columns needed: SUPPLIERCODE, Quantity. Optional: DESCRIPTION, SERIAL, TABLECODE.</span><br><input type="file" id="mat" accept=".xls,.xlsx"></div>
 <div id="res" hidden>
 <div class="card"><b id="cnt"></b><div class="rt" style="margin:10px 0"><label>Euro market<input id="euroMarket" type="number" step="any"></label><label>Euro black<input id="euroBlack" type="number" step="any"></label><label>Discount factor<input id="disc" type="number" step="any"></label><label>Copper price<input id="copper" type="number" step="any"></label></div>
 <div class="w"><table id="sum"></table></div><p class="mu">Yellow rows have no price in the database: type the price manually in the downloaded file (totals update automatically).</p><button id="dl">Download priced Excel</button></div>
 <div id="sec"></div></div>
+</div>
+<div id="tan" hidden>
+<div class="card"><b>1. Analysis File</b><br><span class="mu">Upload the Q Analysis PDF (every panel with all its components, codes and quantities).</span><br><input type="file" id="anf" accept=".pdf"><div class="mu" id="aninfo"></div><button id="annext" disabled>Next</button></div>
+<div class="card" id="an2" hidden><b>2. Pricing Sheet</b><br><span class="mu">Upload the priced Excel from this tool, with any code or price edits you made in the Pricing tab.</span><br><input type="file" id="prf" accept=".xls,.xlsx"><div class="mu" id="prinfo"></div></div>
+<div id="anres" hidden><div class="card"><div class="rt" style="margin-bottom:10px"><label>Price basis<select id="mg"></select></label><label>Project total price (EUR)<input id="tgt" type="number" step="any" placeholder="optional, e.g. 1800000" style="display:block;width:200px;padding:6px;border:1px solid var(--bd);border-radius:6px;background:var(--bg);color:var(--fg)"></label></div><div class="w"><table id="pt"></table></div><p class="mu" id="pnote"></p><button id="pdl">Download per-panel Excel</button></div><div id="pdet"></div></div>
+</div>
+<div id="tcm" hidden>
+<div class="card"><b>Commercial offer template (PDF)</b><br><span class="mu">Upload the commercial offer template. The final panel prices from the Panel pricing tab go into it.</span><br><input type="file" id="tpf" accept=".pdf"><div class="mu" id="tpinfo"></div></div>
+<div class="card"><b>Offer details</b><div class="rt" style="margin:8px 0"><label>Offer No.<input id="cof" style="width:240px"></label><label>Date<input id="cdt" style="width:120px"></label><label>Unit prices<select id="crd"><option value="1">Whole EUR (balanced to the total)</option><option value="0">2 decimals</option></select></label></div><div class="mu" id="cmsum">Run the Panel pricing tab first (Analysis File, then Pricing Sheet).</div><div class="w"><table id="cmt"></table></div><br><button id="cgen" disabled>Generate Commercial Offer</button><div class="mu" id="cgnote"></div></div>
+</div>
 <div class="card" id="admin" hidden><b>Admin: update database</b><br><span class="mu">Upload the new prices workbook (same sheets: ABB, NON ABB, Panels, TRILINE). Use now = this session only. To publish for everyone, download the new index.html and replace the file on your site.</span><br><input type="file" id="dbf" accept=".xls,.xlsx"><div class="mu" id="dbinfo"></div>
 <label class="mu">New admin password (optional)<input id="newpw" type="password" style="display:block;margin:4px 0 10px;padding:6px"></label><button id="dbpub" disabled hidden>Publish for everyone</button> <button id="dbuse" disabled>Use now</button> <button id="dbdl" disabled>Download new index.html</button> <button class="ln" id="out" hidden>Sign out</button></div>
 <p><button class="ln" id="adm">Admin</button></p></main>
@@ -155,6 +166,312 @@ async function fillTemplate(b64,R,P,ins){
   return{wb,over:over.length};
 }
 
+
+/* ---------- Analysis (Q Analysis PDF) + per-panel pricing ---------- */
+function splitDup(s){
+  if(s.length>=12)for(let k=Math.floor(s.length/2);k>=6;k--){const a=s.slice(0,k),b=s.slice(k);if(b.length>=a.length&&b.startsWith(a))return[b,a]}
+  return[s];
+}
+function mergeItems(a){
+  const o=[],srt=a.slice().sort((p,q)=>Math.abs(p.y-q.y)<1.5?p.x-q.x:p.y-q.y);
+  srt.forEach(i=>{const l=o[o.length-1];
+    if(l&&Math.abs(l.y-i.y)<1.5&&i.w!==undefined&&l.w!==undefined&&i.x-(l.x+l.w)<4&&i.x-(l.x+l.w)>-2){l.s+=(i.x-(l.x+l.w)>.8?' ':'')+i.s;l.w=i.x+i.w-l.x}
+    else o.push({...i})});
+  return o;
+}
+function parseAnalysis(pages){
+  const out=[];
+  pages.forEach((pg,pi)=>{
+    const W=pg.W,it=mergeItems(pg.items.filter(i=>i.s&&i.s.trim()).map(i=>({...i,s:i.s.replace(/\s+/g,' ').trim()})));
+    const isLab=s=>/:\s*$/.test(s)||/K-FACTOR/i.test(s);
+    const val=re=>{
+      const l=it.find(i=>re.test(i.s));if(!l)return'';
+      const m=l.s.match(re),inl=(m[1]||'').trim();if(inl)return inl;
+      const row=it.filter(i=>i!==l&&Math.abs(i.y-l.y)<3.5&&i.x>=l.x+(l.w||0)-2).sort((a,b)=>a.x-b.x);
+      let v='',end=null;
+      for(const r of row){if(isLab(r.s))break;if(end!==null&&r.x-end>10)break;v+=(v?' ':'')+r.s;end=r.x+(r.w||0)}
+      return v;
+    };
+    const no=val(/^Item Number\s*:\s*(.*)$/);
+    const hd=it.find(i=>/^Discount$/i.test(i.s)),qh=it.find(i=>/^Qty$/i.test(i.s)),hy=(hd||qh||{y:200}).y;
+    const qtyMax=.145*W,dMax=.565*W,cLo=.62*W,cHi=.715*W,tHi=.82*W,codeMin=.6*W;
+    const qs=it.filter(i=>i.x<qtyMax&&/^\d+(\.\d+)?$/.test(i.s)&&i.y>hy+2).sort((a,b)=>a.y-b.y);
+    const comps=qs.map((q,i)=>{
+      const y0=q.y-5,y1=i+1<qs.length?qs[i+1].y-5:1e9;
+      const inRow=it.filter(x=>x.y>=y0&&x.y<y1);
+      const desc=inRow.filter(x=>x.x>=qtyMax&&x.x<dMax&&!/^(EX-W|EGP)$/.test(x.s)).sort((a,b)=>Math.round(a.y)-Math.round(b.y)||a.x-b.x).map(x=>x.s).join(' ').replace(/\s+/g,' ').trim();
+      const num=(lo,hi)=>{const n=inRow.find(x=>Math.abs(x.y-q.y)<4&&x.x>=lo&&x.x<hi&&/^[\d,]+\.\d+$/.test(x.s));return n?parseFloat(n.s.replace(/,/g,'')):null};
+      const codes=inRow.filter(x=>x.x>=codeMin&&x.y>q.y+5).sort((a,b)=>a.x-b.x).flatMap(x=>x.s.split(' ')).filter(t=>!/^(EX-W|EGP|CUR)$/.test(t)&&/^[A-Za-z0-9][A-Za-z0-9_+\-./]*$/.test(t)).flatMap(splitDup);
+      return{qty:parseFloat(q.s),desc,oldUnit:num(cLo,cHi),oldTotal:num(cHi,tHi),codes:codes.sort((a,b)=>b.length-a.length)};
+    }).filter(c=>c.codes.length);
+    if(!no){if(out.length&&comps.length)out[out.length-1].comps.push(...comps);return}
+    const ex=out.find(o=>o.no===no);
+    if(ex){ex.comps.push(...comps);ex.pages.push(pi+1);return}
+    out.push({no,bu:val(/^Item BU\s*:\s*(.*)$/),name:val(/^Item Name\s*:\s*(.*)$/),type:val(/^Item Type\s*:\s*(.*)$/),ip:val(/^Item IP\s*:\s*(.*)$/),amp:val(/^Rated Amp\s*:\s*(.*)$/),ka:val(/^Rated KA\s*:\s*(.*)$/),qty:parseFloat(val(/^Item Qty\s*:\s*(.*)$/))||1,page:pi+1,pages:[pi+1],comps});
+  });
+  out.forEach(p=>{p.oldTotal=p.comps.reduce((x,c)=>x+(c.oldTotal||0),0)});
+  return out;
+}
+function parsePricing(rows){
+  const P={...P0},map={},H={'non abb':'NON ABB','abb local':'ABB LOCAL','panels':'PANELS','pro-e':'PRO-E','coppper':'COPPER','copper':'COPPER'};
+  let sec=null,stop=false;
+  rows.forEach(row=>{
+    row=row||[];const a=row[0]==null?'':String(row[0]).trim(),b=row[1]==null?'':String(row[1]).trim();
+    if(/pr[ci]+es by euro/i.test(a+' '+b))stop=true;
+    const l=row[5]==null?'':String(row[5]).toLowerCase(),g=row[6];
+    if(typeof g==='number'){if(/euro black/.test(l))P.euroBlack=g;else if(/euro market/.test(l))P.euroMarket=g;else if(/discount/.test(l))P.disc=g;else if(/copper price/.test(l))P.copper=g}
+    if(stop)return;
+    if(H[a.toLowerCase()]){sec=H[a.toLowerCase()];return}
+    if(a===''&&b.toLowerCase()==='abb'){sec='ABB';return}
+    if(!a||!sec||a.toUpperCase()==='SUPPLIERCODE')return;
+    const e=row[4],k=a.toLowerCase();
+    if(typeof e==='number'&&isFinite(e)&&!has(map,k))map[k]={unit:e,sec,code:a};
+  });
+  return{P,map,keys:Object.keys(map)};
+}
+function findPrice(PR,codes){
+  for(const code of codes){
+    const c=String(code||'').trim().toLowerCase();if(!c)continue;
+    if(has(PR.map,c))return PR.map[c];
+    if(c.length>=10){const cand=PR.keys.filter(k=>k.startsWith(c));if(cand.length===1)return PR.map[cand[0]]}
+  }
+  return null;
+}
+function costEUR(sec,u,P){
+  const f=.2*P.euroBlack/P.euroMarket+.8;
+  return sec==='ABB'?u*P.disc*f:sec==='PRO-E'?u*f:sec==='PANELS'?u:u/P.euroMarket;
+}
+const ZERO_D=/neutral\s+and\s+earth|main\s+incomer\s+bus\s?way/i,COPPER_D=/copper/i;
+function priceAnalysis(panels,PR,margin,target){
+  const P=PR.P;
+  const res=panels.map(p=>{
+    let raw=0;const lines=p.comps.map(c=>{
+      const code=c.codes[0];
+      if(ZERO_D.test(c.desc))return{...c,code,price:0,sec:'ZERO',cost:0};
+      const m=findPrice(PR,c.codes);
+      let unit,sec;
+      if(m&&m.sec==='COPPER'){unit=m.unit;sec='COPPER'}
+      else if(COPPER_D.test(c.desc)){unit=P.copper;sec='COPPER'}
+      else if(m){unit=m.unit;sec=m.sec}
+      else return{...c,code,price:null,sec:'',cost:null};
+      const e=costEUR(sec,unit*c.qty,P);raw+=e;
+      return{...c,code,price:unit,sec,cost:e};
+    });
+    return{...p,lines,costRaw:raw,missing:lines.filter(l=>l.cost===null).length};
+  });
+  const sum=res.reduce((a,p)=>a+p.costRaw,0);
+  let f=margin>0?1/margin:1;if(target>0&&sum>0)f=target/sum;
+  res.forEach(p=>{p.cost=p.costRaw*f;p.per=p.cost/p.qty;p.egp=p.per*P.euroMarket;p.lines.forEach(l=>{l.offer=l.cost===null?null:l.cost*f})});
+  res.factor=f;res.raw=sum;
+  return res;
+}
+
+function analysisMeta(pages){
+  const pg=pages[0];if(!pg)return{offer:'',date:''};
+  const it=pg.items.filter(i=>i.s&&i.s.trim()).slice().sort((a,b)=>Math.abs(a.y-b.y)<1.5?a.x-b.x:a.y-b.y),lines=[];
+  it.forEach(i=>{const l=lines[lines.length-1];if(l&&Math.abs(l.y-i.y)<1.5)l.s+=' '+i.s.trim();else lines.push({y:i.y,s:i.s.trim()})});
+  const txt=lines.map(l=>l.s).join('\n'),o=txt.match(/Offer\s*No\.?\s*:?\s*(\S+)/i),d=txt.match(/Date\s*:?\s*([0-9]{1,4}[\/.\-][0-9]{1,2}[\/.\-][0-9]{1,4})/i);
+  return{offer:o?o[1]:'',date:d?d[1]:''};
+}
+
+/* ---------- Commercial offer: items + PDF built on the user's template ---------- */
+function numWords(n){
+  const o=['Zero','One','Two','Three','Four','Five','Six','Seven','Eight','Nine','Ten','Eleven','Twelve','Thirteen','Fourteen','Fifteen','Sixteen','Seventeen','Eighteen','Nineteen'],
+    t=['','','Twenty','Thirty','Forty','Fifty','Sixty','Seventy','Eighty','Ninety'];
+  const h=x=>{let s=[];if(x>=100){s.push(o[Math.floor(x/100)]+' Hundred');x%=100}
+    if(x>=20){s.push(t[Math.floor(x/10)]+(x%10?' '+o[x%10]:''))}else if(x>0)s.push(o[x]);return s.join(' ')};
+  if(n===0)return o[0];
+  const sc=[[1e9,'Billion'],[1e6,'Million'],[1e3,'Thousand']];let out=[];
+  sc.forEach(([v,nm])=>{if(n>=v){out.push(h(Math.floor(n/v))+' '+nm);n%=v}});
+  if(n>0)out.push(h(n));return out.join(' ');
+}
+function eurWords(total){
+  const e=Math.floor(total+1e-9),c=Math.round((total-e)*100);
+  return 'Only '+numWords(e)+' EURO'+(c?' and '+numWords(c)+' Cents':'');
+}
+function offerItems(R2,opt){
+  const r2=x=>Math.round(x*100)/100;
+  const items=R2.map(p=>({no:p.no,name:p.name,qty:p.qty,unit:opt.whole?Math.round(p.per):r2(p.per)}));
+  const fix=()=>items.forEach(i=>{i.total=r2(i.unit*i.qty)});
+  fix();let total=r2(items.reduce((a,i)=>a+i.total,0)),note='';
+  const t=opt.target;
+  if(t>0&&(!opt.whole||Number.isInteger(t))){
+    const diff=r2(t-total);
+    if(diff!==0){
+      const c=items.filter(i=>i.qty===1).sort((a,b)=>b.unit-a.unit)[0];
+      if(c){c.unit=r2(c.unit+diff);fix();total=r2(items.reduce((a,i)=>a+i.total,0))}
+      else note='No single-quantity item to balance rounding; total differs from target by '+diff;
+    }
+  }
+  return{items,total,note};
+}
+const fmt2=n=>n.toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});
+/* --- content-stream helpers: remove (not just cover) the template's old text --- */
+function csDecode(L,doc,page){
+  const c=page.node.Contents(),arr=c instanceof L.PDFArray?c.asArray().map(r=>doc.context.lookup(r)):[c];
+  return arr.map(st=>{const u=L.decodePDFRawStream(st).decode();let t='';for(let i=0;i<u.length;i+=8192)t+=String.fromCharCode.apply(null,u.subarray(i,i+8192));return t}).join('\n').split('\n');
+}
+function csSet(L,doc,page,lines,trash){
+  const old=page.node.get(L.PDFName.of('Contents'));
+  (old instanceof L.PDFArray?old.asArray():[old]).forEach(r=>{if(r instanceof L.PDFRef)trash.add(r)});
+  const t=lines.join('\n'),u=new Uint8Array(t.length);for(let i=0;i<t.length;i++)u[i]=t.charCodeAt(i)&255;
+  page.node.set(L.PDFName.of('Contents'),doc.context.register(doc.context.flateStream(u)));
+}
+const csBlockY=(blk,H)=>{for(const l of blk){const m=/(-?[\d.]+) (-?[\d.]+) Td$/.exec(l)||/(?:-?[\d.]+ ){4}(-?[\d.]+) (-?[\d.]+) Tm$/.exec(l);if(m)return H-parseFloat(m[2])}return null};
+function csFilter(lines,H,o){
+  const out=[];let i=0;
+  const dropText=blk=>{const y=csBlockY(blk,H);return y!==null&&((o.cut!=null&&y>o.cut)||(o.header&&y>=o.header[0]&&y<=o.header[1]))};
+  while(i<lines.length){
+    const l=lines[i];
+    if(l==='q'){
+      let d=1,j=i+1;while(j<lines.length&&d>0){if(lines[j]==='q')d++;else if(lines[j]==='Q')d--;j++}
+      const blk=lines.slice(i,j);
+      if(blk.includes('BT')){if(!dropText(blk))out.push(...blk)}
+      else if(o.cut!=null&&blk.some(x=>/^(S|s|f|f\*|B|b)$/.test(x))){
+        const ys=[];blk.forEach(x=>{let m=/^(-?[\d.]+) (-?[\d.]+) [ml]$/.exec(x);if(m)ys.push(H-parseFloat(m[2]));
+          if((m=/^(-?[\d.]+) (-?[\d.]+) (-?[\d.]+) (-?[\d.]+) re$/.exec(x)))ys.push(H-(parseFloat(m[2])+parseFloat(m[4])))});
+        if(!(ys.length&&ys.every(y=>y>=o.cut)))out.push(...blk);
+      }else out.push(...blk);
+      i=j;continue;
+    }
+    if(l==='BT'){
+      let j=i+1;while(j<lines.length&&lines[j]!=='ET')j++;
+      const blk=lines.slice(i,j+1);
+      if(!dropText(blk))out.push(...blk);
+      i=j+1;continue;
+    }
+    const m=/^(-?[\d.]+) (-?[\d.]+) (-?[\d.]+) (-?[\d.]+) re$/.exec(l);
+    if(m&&/^f\*?$/.test(lines[i+1]||'')){
+      const top=H-(parseFloat(m[2])+parseFloat(m[4]));
+      if(!(o.cut!=null&&top>=o.cut))out.push(l,lines[i+1]);
+      i+=2;continue;
+    }
+    out.push(l);i++;
+  }
+  let dep=0;const fin=[];
+  out.forEach(l=>{if(/\b(BDC|BMC)\s*$/.test(l)){dep++;fin.push(l)}else if(/^EMC\s*$/.test(l)){if(dep>0){dep--;fin.push(l)}}else fin.push(l)});
+  while(dep-->0)fin.push('EMC');
+  return fin;
+}
+function csUnescape(s){return s.replace(/\\([nrtbf()\\]|[0-7]{1,3})/g,(m,g)=>({n:'\n',r:'\r',t:'\t',b:'\b',f:'\f','(':'(',')':')','\\':'\\'}[g]||String.fromCharCode(parseInt(g,8))))}
+function csShown(line,fontName){
+  let s='';const re=/\((?:\\.|[^\\)])*\)|<([0-9A-Fa-f\s]+)>/g;let q;
+  while((q=re.exec(line))){
+    if(q[1]!==undefined){const h=q[1].replace(/\s+/g,'');
+      if(/^C2_/.test(fontName)){for(let i=0;i+3<h.length;i+=4){const c=parseInt(h.slice(i,i+4),16);s+=String.fromCharCode(c+29)}}
+      else for(let i=0;i+1<h.length;i+=2)s+=String.fromCharCode(parseInt(h.slice(i,i+2),16));
+    }else s+=csUnescape(q[0].slice(1,-1));
+  }
+  return s;
+}
+function csFooter(L,doc,page,lines,H,y0,y1){
+  const fonts={};try{const fd=page.node.Resources().lookup(L.PDFName.of('Font'),L.PDFDict);fd.keys().forEach(k=>{const f=fd.lookup(k,L.PDFDict),b=f.get(L.PDFName.of('BaseFont'));fonts[String(k).slice(1)]=b?String(b):''})}catch(e){}
+  const texts=[],rects=[];let gray=0,fn='',sz=9;
+  for(let i=0;i<lines.length;i++){
+    let l=lines[i],m;
+    if((m=/^([\d.]+) g$/.exec(l)))gray=parseFloat(m[1]);
+    else if(l==='BT'){
+      let j=i+1,lx=0,ly=0,run=null;
+      const flush=()=>{if(run&&run.s.trim()&&run.yt>=y0&&run.yt<=y1)texts.push(run);run=null};
+      for(;j<lines.length&&lines[j]!=='ET';j++){
+        const t=lines[j];let k;
+        if((k=/\/(\S+) ([\d.]+) Tf/.exec(t))){fn=k[1];sz=parseFloat(k[2])}
+        if((k=/(-?[\d.]+) (-?[\d.]+) (?:Td|TD)$/.exec(t))){flush();lx+=parseFloat(k[1]);ly+=parseFloat(k[2])}
+        else if((k=/(?:-?[\d.]+ ){4}(-?[\d.]+) (-?[\d.]+) Tm$/.exec(t))){flush();lx=parseFloat(k[1]);ly=parseFloat(k[2])}
+        if(/(TJ|Tj)$/.test(t)){
+          if(!run)run={s:'',x:lx,yt:H-ly,size:sz,bold:false};
+          run.s+=csShown(t,fn);run.size=sz;if(/bold/i.test(fonts[fn]||''))run.bold=true;
+        }
+      }
+      flush();i=j;
+    }else if((m=/^(-?[\d.]+) (-?[\d.]+) (-?[\d.]+) (-?[\d.]+) re$/.exec(l))&&/^f\*?$/.test(lines[i+1]||'')){
+      const top=H-(parseFloat(m[2])+parseFloat(m[4]));
+      if(top>=y0&&top<=y1)rects.push({x:parseFloat(m[1]),top,w:parseFloat(m[3]),h:parseFloat(m[4]),gray});
+    }
+  }
+  return{texts,rects};
+}
+async function buildOfferPdf(L,tplBytes,d){
+  const{PDFDocument,StandardFonts,rgb}=L;
+  const src=await PDFDocument.load(tplBytes),doc=await PDFDocument.create(),pgs=src.getPages(),trash=new Set();
+  if(pgs.length<3)throw new Error('The template must be a commercial offer PDF with a cover page, the price list and the conditions pages.');
+  const W=pgs[0].getWidth(),H=pgs[0].getHeight(),HDR=[80,118];doc.setTitle('Commercial Offer');
+  const reg=await doc.embedFont(StandardFonts.Helvetica),bold=await doc.embedFont(StandardFonts.HelveticaBold);
+  const tim=await doc.embedFont(StandardFonts.TimesRoman),timB=await doc.embedFont(StandardFonts.TimesRomanBold);
+  const bk=rgb(0,0,0);
+  const RH=21.85,XS=[60.7,104.8,283.3,321.2,392,467.4],TOP1=164.8,HEADB=184.3,TOP2=124.0,LIM=775,TOTH=27.3,FOOT_H=95;
+  // which pages of the uploaded template are price pages? (the last one carries the "Prices are excluding taxes" footer)
+  const pageText=ix=>{let fnm='',t='';csDecode(L,src,pgs[ix]).forEach(l=>{let k;if((k=/\/(\S+) ([\d.]+) Tf/.exec(l)))fnm=k[1];if(/(TJ|Tj)$/.test(l))t+=csShown(l,fnm)});return t};
+  let footIx=-1;for(let ix=1;ix<pgs.length&&footIx<0;ix++)if(/excluding\s+tax/i.test(pageText(ix)))footIx=ix;
+  if(footIx<0)footIx=Math.min(2,pgs.length-1);
+  const nTplPrice=footIx,firstCond=footIx+1;
+  const allFt=csFooter(L,src,pgs[footIx],csDecode(L,src,pgs[footIx]),H,0,H);
+  const anchor=allFt.texts.find(t=>/excluding\s+tax/i.test(t.s));
+  const ft=anchor?{texts:allFt.texts.filter(t=>t.yt>=anchor.yt-1),rects:allFt.rects.filter(r=>r.top>=anchor.yt-6)}:{texts:[],rects:[]};
+  const ANCH=anchor?anchor.yt:262.5;
+  // ---- pagination ----
+  const items=d.items,N=items.length,groups=[],cap1=21;
+  groups.push(items.slice(0,Math.min(N,cap1)));let i=groups[0].length;
+  const fitsLast=(startY,r)=>startY+r*RH+TOTH+FOOT_H+3.9<=LIM;
+  while(i<N){
+    const rem=N-i,lastCap=Math.floor((LIM-TOP2-TOTH-FOOT_H-3.9)/RH);
+    const take=rem<=lastCap?rem:Math.min(rem,Math.floor((LIM-TOP2)/RH));
+    groups.push(items.slice(i,i+take));i+=take;
+  }
+  if(!fitsLast(groups.length===1?HEADB:TOP2,groups[groups.length-1].length))groups.push([]);
+  const P=groups.length,conds=pgs.length-firstCond,totalPages=1+P+conds;
+  const idxs=[0];for(let k=0;k<P;k++)idxs.push(1);for(let ix=firstCond;ix<pgs.length;ix++)idxs.push(ix);
+  const cps=await doc.copyPages(src,idxs);
+  const T=(pg,s,x,yTop,f,sz)=>pg.drawText(String(s),{x,y:H-yTop,size:sz,font:f,color:bk});
+  const C=(pg,s,cx,yTop,f,sz)=>T(pg,s,cx-f.widthOfTextAtSize(String(s),sz)/2,yTop,f,sz);
+  const R=(pg,s,rx,yTop,f,sz)=>T(pg,s,rx-f.widthOfTextAtSize(String(s),sz),yTop,f,sz);
+  const hline=(pg,y,x0,x1,th)=>pg.drawLine({start:{x:x0,y:H-y},end:{x:x1,y:H-y},thickness:th,color:bk});
+  const vline=(pg,x,y0,y1,th)=>pg.drawLine({start:{x,y:H-y0},end:{x,y:H-y1},thickness:th,color:bk});
+  const header=(pg,n,cover)=>{
+    const b=cover?[87.31,100.12,113.7]:[90.81,100.44,111.73];
+    T(pg,'Date    :'+d.date,35.7,b[0],reg,7.65);T(pg,'Page No.: '+n+' / '+totalPages,35.7,b[1],reg,7.65);T(pg,'Offer No.: '+d.offer,35.7,b[2],reg,7.65);
+  };
+  const clip=(s,w,f,sz)=>{s=String(s);while(s.length>1&&f.widthOfTextAtSize(s,sz)>w)s=s.slice(0,-1);return s};
+  // ---- price pages: frames copied from the template, old table removed ----
+  const cover=cps[0];csSet(L,doc,cover,csFilter(csDecode(L,doc,cover),H,{header:HDR}),trash);doc.addPage(cover);
+  for(let k=0;k<P;k++){
+    const cp=cps[1+k];
+    csSet(L,doc,cp,csFilter(csDecode(L,doc,cp),H,{cut:k===0?158:123,header:HDR}),trash);
+    const pg=doc.addPage(cp),rows=groups[k];
+    header(pg,2+k,false);
+    let y=k===0?HEADB:TOP2;
+    if(k===0){
+      hline(pg,TOP1,XS[0],XS[5],1.0);
+      ['ITEM No.','ITEM NAME','QTY','Unit Price','Total Price'].forEach((s,c)=>C(pg,s,(XS[c]+XS[c+1])/2,176.8,bold,8.6));
+      hline(pg,HEADB,XS[0],XS[5],1.6);XS.forEach(x=>vline(pg,x,TOP1,HEADB,0.9));
+    }else hline(pg,TOP2,XS[0],XS[5],0.9);
+    rows.forEach(r=>{
+      const yb=y+RH,bl=y+13.4;
+      XS.forEach(x=>vline(pg,x,y,yb,0.9));hline(pg,yb,XS[0],XS[5],0.9);
+      C(pg,r.no,(XS[0]+XS[1])/2,bl,reg,7.65);T(pg,clip(r.name,XS[2]-XS[1]-9,reg,7.65),108.8,bl,reg,7.65);
+      C(pg,r.qty,(XS[2]+XS[3])/2,bl,reg,7.65);C(pg,fmt2(r.unit),358.9,bl,reg,7.65);C(pg,fmt2(r.total),430.5,bl,reg,7.65);
+      y=yb;
+    });
+    if(k===P-1){
+      const yb=y+TOTH;
+      vline(pg,XS[0],y,yb,0.9);vline(pg,XS[5],y,yb,0.9);hline(pg,yb,XS[0],XS[5],0.9);
+      T(pg,clip(d.words,XS[4]-XS[0]-12,reg,7.65),65.3,y+11.5,reg,7.65);
+      R(pg,fmt2(d.total),450.5,y+10.6,bold,9.58);
+      const dy=(yb+22.3)-ANCH;
+      ft.rects.forEach(r=>pg.drawRectangle({x:r.x,y:H-(r.top+dy+r.h),width:r.w,height:r.h,color:rgb(r.gray,r.gray,r.gray)}));
+      ft.texts.forEach(t=>pg.drawText(t.s,{x:t.x,y:H-(t.yt+dy),size:t.size,font:t.bold?timB:tim,color:bk}));
+    }
+  }
+  for(let ix=firstCond;ix<pgs.length;ix++){
+    const cp=cps[P+1+ix-firstCond];
+    csSet(L,doc,cp,csFilter(csDecode(L,doc,cp),H,{header:HDR}),trash);doc.addPage(cp);
+  }
+  trash.forEach(r=>doc.context.delete(r));
+  const all=doc.getPages();
+  all.forEach((pg,idx)=>{if(idx===0)header(pg,1,true);else if(idx>P)header(pg,idx+1,false)});
+  return doc.save();
+}
+
 if(typeof document!=='undefined'){
 const SRC='<!doctype html>\n'+document.documentElement.outerHTML;
 const $=i=>document.getElementById(i),f=n=>n==null?'':n.toLocaleString('en-US',{maximumFractionDigits:2});
@@ -234,6 +551,99 @@ $('dbdl').onclick=async()=>{
            .replace(/<script id="cfg" type="application\/json">[\s\S]*?<\/script>/,()=>'<script id="cfg" type="application/json">'+j(cfg)+'<\/script>');
   const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([h],{type:'text/html'}));a.download='index.html';a.click();
 };
+
+/* ---------- Panel pricing + Commercial offer tabs ---------- */
+let PANELS=null,PR=null,AN='',PRN='',TPN='',TPB=null,CMO=null,TPDATE='';
+const loadScript=u=>new Promise((ok,no)=>{const s=document.createElement('script');s.src=u;s.onload=ok;s.onerror=()=>no(new Error('Could not load '+u));document.head.appendChild(s)});
+const PDFB='https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/';
+async function readPdf(file,max){
+  if(!window.pdfjsLib){await loadScript(PDFB+'pdf.min.js');pdfjsLib.GlobalWorkerOptions.workerSrc=PDFB+'pdf.worker.min.js'}
+  const doc=await pdfjsLib.getDocument({data:new Uint8Array(await file.arrayBuffer())}).promise,pages=[];
+  for(let i=1;i<=Math.min(doc.numPages,max||1e9);i++){
+    const pg=await doc.getPage(i),vp=pg.getViewport({scale:1}),tc=await pg.getTextContent();
+    pages.push({W:vp.width,H:vp.height,items:tc.items.filter(t=>t.str&&t.str.trim()).map(t=>({s:t.str,x:t.transform[4],y:vp.height-t.transform[5],w:t.width}))});
+  }
+  return pages;
+}
+const TABS={m:['tmat','tabm'],a:['tan','taba'],c:['tcm','tabc']};
+function showTab(k){for(const t in TABS){$(TABS[t][0]).hidden=t!==k;$(TABS[t][1]).classList.toggle('on',t===k)}}
+Object.keys(TABS).forEach(k=>{$(TABS[k][1]).onclick=()=>showTab(k)});
+$('mg').innerHTML='<option value="0">Cost only</option>'+MARGINS.map(m=>`<option value="${m}">Price at margin ${m}</option>`).join('');
+$('anf').onchange=async ev=>{
+  const fl=ev.target.files[0];if(!fl)return;$('aninfo').textContent='Reading PDF...';
+  try{const pgs=await readPdf(fl);PANELS=parseAnalysis(pgs);AN=fl.name;const mt=analysisMeta(pgs);if(mt.offer)$('cof').value=mt.offer;if(mt.date&&!TPDATE)$('cdt').value=mt.date;
+    if(!PANELS.length)throw new Error('No panels found. Is this the Q Analysis PDF (with selectable text)?');
+    $('aninfo').textContent=`${PANELS.length} panels (by Item Number), ${PANELS.reduce((a,p)=>a+p.comps.length,0)} components found in ${fl.name}`;$('annext').disabled=false;
+  }catch(x){PANELS=null;$('annext').disabled=true;$('aninfo').textContent='';alert(x.message)}
+};
+$('annext').onclick=()=>{$('an2').hidden=false;$('an2').scrollIntoView({behavior:'smooth'})};
+$('prf').onchange=async ev=>{
+  const fl=ev.target.files[0];if(!fl)return;
+  try{const wb=await rd(fl),ws=wb.Sheets['Pricing']||wb.Sheets[wb.SheetNames[0]];
+    PR=parsePricing(XLSX.utils.sheet_to_json(ws,{header:1,defval:null}));PRN=fl.name;
+    if(!PR.keys.length)throw new Error('No prices found. Upload the priced Excel produced by this tool (sheet "Pricing").');
+    $('prinfo').textContent=`${PR.keys.length} priced codes read from ${fl.name}. Rates: Euro market ${PR.P.euroMarket}, Euro black ${PR.P.euroBlack}, discount ${PR.P.disc}, copper ${PR.P.copper}`;
+    renderAn();
+  }catch(x){alert(x.message)}
+};
+$('mg').onchange=()=>renderAn();$('tgt').oninput=()=>renderAn();
+$('tpf').onchange=async ev=>{
+  const fl=ev.target.files[0];TPN=fl?fl.name:'';TPB=fl?new Uint8Array(await fl.arrayBuffer()):null;TPDATE='';
+  $('tpinfo').textContent=fl?'Template loaded: '+fl.name:'';
+  if(fl){try{const mt=analysisMeta(await readPdf(fl,1));
+    if(mt.date){TPDATE=mt.date;$('cdt').value=mt.date}
+    if(mt.offer&&!$('cof').value)$('cof').value=mt.offer;
+    $('tpinfo').textContent+=mt.date?' | date taken from the template: '+mt.date:''}catch(x){}}
+  renderCm();
+};
+['cof','cdt'].forEach(i=>$(i).oninput=()=>renderCm());$('crd').onchange=()=>renderCm();
+function renderCm(){
+  const R2=window.__AN;if(!R2){$('cgen').disabled=true;return}
+  const tg=parseFloat($('tgt').value)||0;
+  CMO=offerItems(R2,{whole:$('crd').value==='1',target:tg});CMO.words=eurWords(CMO.total);
+  $('cmt').innerHTML='<tr><th>Item</th><th>Name</th><th>Qty</th><th>Unit Price</th><th>Total Price</th></tr>'+CMO.items.map(i=>`<tr><td>${e(i.no)}</td><td>${e(i.name)}</td><td>${i.qty}</td><td>${fmt2(i.unit)}</td><td>${fmt2(i.total)}</td></tr>`).join('')+`<tr class="b"><td></td><td>${e(CMO.words)}</td><td></td><td></td><td>${fmt2(CMO.total)}</td></tr>`;
+  $('cgnote').textContent=CMO.note||(TPB?'':'Upload the commercial offer template (PDF) above to enable the button.');
+  $('cgen').disabled=!TPB||!CMO.items.length;
+}
+$('cgen').onclick=async()=>{
+  try{
+    if(!window.PDFLib)await loadScript('https://cdnjs.cloudflare.com/ajax/libs/pdf-lib/1.17.1/pdf-lib.min.js');
+    const out=await buildOfferPdf(PDFLib,TPB,{offer:$('cof').value.trim(),date:$('cdt').value.trim(),items:CMO.items,total:CMO.total,words:CMO.words});
+    const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([out],{type:'application/pdf'}));
+    a.download='Commercial_Offer_'+($('cof').value.trim().replace(/[^\w.-]+/g,'_')||'offer')+'.pdf';a.click();
+  }catch(x){alert('Could not generate the PDF: '+x.message)}
+};
+function renderAn(){
+  if(!PANELS||!PR)return;
+  const mg=parseFloat($('mg').value)||0,tg=parseFloat($('tgt').value)||0,R2=priceAnalysis(PANELS,PR,mg,tg);$('anres').hidden=false;window.__AN=R2;
+  const tot=R2.reduce((a,p)=>a+p.cost,0),raw=R2.raw,old=R2.reduce((a,p)=>a+p.oldTotal,0),miss=R2.reduce((a,p)=>a+p.missing,0);
+  $('pt').innerHTML='<tr><th>Item</th><th>Panel</th><th>Type</th><th>Qty</th><th>Cost EUR</th><th>Price EUR</th><th>Per panel EUR</th><th>Per panel EGP</th><th>Old analysis EGP</th><th>Unpriced</th></tr>'
+   +R2.map(p=>`<tr class="${p.missing?'m':''}"><td>${e(p.no)}</td><td>${e(p.name)}</td><td>${e(p.type)}</td><td>${p.qty}</td><td>${f(p.costRaw)}</td><td>${f(p.cost)}</td><td>${f(p.per)}</td><td>${f(p.egp)}</td><td>${f(p.oldTotal)}</td><td>${p.missing||''}</td></tr>`).join('')
+   +`<tr class="b"><td></td><td>Total (${R2.length} items)</td><td></td><td></td><td>${f(raw)}</td><td>${f(tot)}</td><td></td><td></td><td>${f(old)}</td><td>${miss||''}</td></tr>`;
+  $('pnote').innerHTML=`Cost = same logic as the Summary (NON ABB and copper divided by Euro market ${PR.P.euroMarket}, ABB after discount and the 20/80 split). `
+   +(tg>0?`Project total price ${f(tg)} EUR: every price is multiplied by <b>${R2.factor.toFixed(4)}</b>.`:mg?`Prices = cost / ${mg}.`:'Prices = cost.')
+   +` Lines with "Copper" use the copper price in the sheet; Neutral and Earth bars and Main Incomer Busway are priced at zero. Yellow rows have lines with no price in the Pricing Sheet.`;
+  $('pdet').innerHTML=R2.map(p=>`<details ${p.missing?'open':''}><summary>Item ${e(p.no)}: ${e(p.name)} <span>${e(p.type)} x${p.qty} | ${f(p.per)} EUR per panel | ${p.lines.length} lines${p.missing?' | '+p.missing+' unpriced':''}</span></summary><div class="w"><table><tr><th>Qty</th><th>Description</th><th>Code</th><th>Section</th><th>Unit price (sheet)</th><th>Cost EUR</th><th>Price EUR</th></tr>${p.lines.map(l=>`<tr class="${l.cost===null?'m':''}"><td>${l.qty}</td><td>${e(l.desc)}</td><td>${e(l.code)}</td><td>${l.sec}</td><td>${l.price===null?'not found':f(l.price)}</td><td>${l.cost===null?'':f(l.cost)}</td><td>${l.offer===null?'':f(l.offer)}</td></tr>`).join('')}</table></div></details>`).join('');
+  $('cmsum').innerHTML=`${R2.length} items, project price <b>${f(tot)} EUR</b>${tg>0?' (scaled x'+R2.factor.toFixed(4)+')':''}. Cost ${f(raw)} EUR.`;
+  renderCm();
+}
+$('pdl').onclick=async()=>{
+  if(typeof ExcelJS==='undefined'){alert('Excel library did not load. Check your internet connection and reload.');return}
+  try{const R2=window.__AN,wb=new ExcelJS.Workbook(),a=wb.addWorksheet('Panel prices'),d=wb.addWorksheet('Details');
+    const hd=(w,c)=>w.addRow(c).eachCell(x=>{x.font={bold:true};x.fill={type:'pattern',pattern:'solid',fgColor:{argb:'FFC0C0C0'}}});
+    a.columns=[{width:8},{width:28},{width:14},{width:8},{width:14},{width:14},{width:16},{width:16},{width:18},{width:10}];
+    hd(a,['Item','Panel','Type','Qty','Cost EUR','Price EUR','Per panel EUR','Per panel EGP','Old analysis EGP','Unpriced']);
+    R2.forEach(p=>a.addRow([p.no,p.name,p.type,p.qty,p.costRaw,p.cost,p.per,p.egp,p.oldTotal,p.missing||null]));
+    a.eachRow((r,n)=>{if(n>1)[5,6,7,8,9].forEach(c=>r.getCell(c).numFmt='#,##0.00')});
+    d.columns=[{width:8},{width:26},{width:8},{width:60},{width:26},{width:12},{width:16},{width:14},{width:14}];
+    hd(d,['Item','Panel','Qty','Description','Code','Section','Unit price (sheet)','Cost EUR','Price EUR']);
+    R2.forEach(p=>p.lines.forEach(l=>d.addRow([p.no,p.name,l.qty,l.desc,l.code,l.sec,l.price,l.cost,l.offer])));
+    const buf=await wb.xlsx.writeBuffer(),u=document.createElement('a');
+    u.href=URL.createObjectURL(new Blob([buf],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'}));
+    u.download=(AN||'analysis').replace(/\.pdf$/i,'')+'_panel_prices.xlsx';u.click();
+  }catch(x){alert('Download failed: '+x.message)}
+};
+
 }
 
 </script></body></html>
