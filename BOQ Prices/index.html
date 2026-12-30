@@ -1,0 +1,211 @@
+<!doctype html>
+<html lang="ar" dir="rtl"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>تسعير BOQ من العروض</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/exceljs/4.4.0/exceljs.min.js"></script>
+<style>
+:root{--red:#b3121f;--bg:#fff;--ink:#1c1c1c;--line:#ddd;--warn:#fff2cc;--bad:#f8cbad;color-scheme:light}
+body{margin:0;font:15px/1.6 Tahoma,Arial,sans-serif;background:var(--bg);color:var(--ink)}
+header{background:var(--red);color:#fff;padding:18px 20px}header h1{margin:0;font-size:22px}
+main{max-width:1100px;margin:auto;padding:20px}
+label{display:block;border:2px dashed var(--red);padding:14px;margin-bottom:12px;font-weight:bold}
+input[type=file]{display:block;margin-top:8px;max-width:100%}
+button{background:var(--red);color:#fff;border:0;padding:10px 22px;font:inherit;cursor:pointer}
+button:disabled{opacity:.4}
+.wrap{overflow-x:auto}table{border-collapse:collapse;width:100%;margin:8px 0 24px}
+td,th{border:1px solid var(--line);padding:6px 8px;text-align:start;vertical-align:top}th{background:#f6e3e4}
+tr.bad{background:var(--bad)}tr.warn{background:var(--warn)}
+bdi{direction:ltr;unicode-bidi:isolate}select{max-width:320px;direction:ltr}
+.chip{display:inline-block;border:1px solid var(--line);background:#fff;padding:0 6px;margin:2px;direction:ltr}
+.chip button{padding:0 6px;background:none;color:var(--red)}
+</style></head><body>
+<header><h1>تسعير BOQ من العروض التجارية</h1><div>ملفاتك بتتقرا جوه المتصفح ومش بتترفع على أي سيرفر</div></header>
+<main>
+<label>الـ BOQ (Excel xlsx أو PDF)<input type="file" id="boq" accept=".xlsx,.pdf"></label>
+<label>العروض التجارية (PDF، تقدر تختار أكتر من ملف)<input type="file" id="pdfs" accept=".pdf" multiple></label>
+<button id="go">طابق الأسعار</button> <button id="save" disabled>نزّل الإكسيل المسعّر</button>
+<p id="msg" role="status"></p>
+<div id="out"></div>
+</main>
+<script>
+pdfjsLib.GlobalWorkerOptions.workerSrc='https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+const $=id=>document.getElementById(id);
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const money=n=>n.toLocaleString('en-US',{minimumFractionDigits:2});
+let wb,src,items=[],rows=[],sheets=[],offers=[];
+
+function norm(s){return String(s).toUpperCase()
+ .replace(/\(.*?(\)|$)/g,'').replace(/\./g,'')
+ .replace(/\s*\d+\s*KVAR.*$/,'').replace(/[\s_]SP\d+\s*$/,'')
+ .replace(/\s+SEC\s*\d+$/,'').replace(/-0+(?=\d)/g,'-')
+ .replace(/[\s\-_]/g,'');}
+
+async function pdfLines(file){
+ const doc=await pdfjsLib.getDocument({data:await file.arrayBuffer(),isEvalSupported:false}).promise;
+ const all=[];
+ for(let p=1;p<=doc.numPages;p++){
+  const tc=await(await doc.getPage(p)).getTextContent(), lines=[];
+  for(const t of tc.items){ if(!t.str.trim())continue;
+   const y=t.transform[5];
+   let l=lines.find(l=>Math.abs(l.y-y)<3); if(!l)lines.push(l={y,c:[]});
+   l.c.push([t.transform[4],t.str.trim()]);}
+  for(const l of lines.sort((a,b)=>b.y-a.y))all.push(l.c.sort((a,b)=>a[0]-b[0]).map(c=>c[1]).join(' '));
+ }
+ return all;
+}
+async function readPdf(file){
+ const found=[];
+ for(const s of await pdfLines(file)){
+  const m=s.match(/^(\d+)\s+(.+?)\s+(\d+)\s+([\d,]+\.\d\d)\s+([\d,]+\.\d\d)$/);
+  if(m)found.push({file:file.name,no:+m[1],name:m[2],qty:+m[3],up:+m[4].replace(/,/g,''),tp:+m[5].replace(/,/g,'')});
+ }
+ return found;
+}
+// BOQ على شكل PDF: سطر = رقم (اختياري)، اسم اللوحة، الكمية، المكان (اختياري)
+async function boqFromPdf(file){
+ const x=new ExcelJS.Workbook(), ws=x.addWorksheet('BOQ');
+ ws.addRow(['Ref.','Item Description','Qty']);
+ ws.columns=[{width:8},{width:60},{width:8}];
+ for(const s of await pdfLines(file)){
+  const m=s.match(/^(?:(\d+)\s+)?(.*-.*?)\s+(\d+)(?:\s+[^\d]*)?$/);
+  if(m)ws.addRow([m[1]?+m[1]:'',m[2],+m[3]]);
+ }
+ return x;
+}
+
+const text=c=>(c.text??'').toString().trim();
+function readBoq(){
+ rows=[];sheets=[];
+ wb.eachSheet(ws=>{
+  let h,name,qty;
+  for(let r=1;r<=15&&!h;r++)ws.getRow(r).eachCell((c,i)=>{
+   if(/item|description|panel|اسم/i.test(text(c))){name=i;h=r}
+   if(/^(qty|quantity|الكمية)/i.test(text(c)))qty=i});
+  if(!h||!qty)return;
+  const s={ws,h,name,col:ws.columnCount+1,last:h};sheets.push(s);
+  for(let r=h+1;r<=ws.rowCount;r++){
+   const c=ws.getRow(r).getCell(name), t=text(c), q=Number(ws.getRow(r).getCell(qty).value);
+   if(!t||!q||/^total/i.test(t)||(c.isMerged&&c.master.row!==r))continue;
+   rows.push({s,r,name:t,q,qcol:qty,sel:[]});s.last=r;
+  }
+ });
+}
+
+function autoMatch(){
+ const map=new Map();
+ items.forEach((it,i)=>{
+  const keys=[it.name,...(it.name.includes('&')?it.name.split('&'):[])];
+  keys.forEach(k=>{const n=norm(k);(map.get(n)||map.set(n,[]).get(n)).push(i)});
+ });
+ const used=new Set();
+ for(const row of rows){
+  const prev=row.name.match(/\((.*?)\s+previously/i);
+  const list=map.get(norm(row.name))||(prev&&map.get(norm(prev[1])))||[];
+  // مكرر في العرض: خد أول بند لسه متاخدش، ولو الاسم متكرر في BOQ (سكاشن) يبقى سعر مشترك
+  const i=list.find(i=>!used.has(i))??list[0];
+  if(i!==undefined){row.sel=[i];used.add(i)}
+ }
+}
+
+function dist(a,b){
+ const d=[...Array(b.length+1).keys()];
+ for(let i=1;i<=a.length;i++){let p=d[0];d[0]=i;
+  for(let j=1;j<=b.length;j++){const t=d[j];d[j]=Math.min(d[j]+1,d[j-1]+1,p+(a[i-1]!==b[j-1]));p=t}}
+ return d[b.length];
+}
+
+// كل بند سعره بيتحسب مرة واحدة: أول صف مختاره
+function calc(){
+ const owner=new Map();
+ rows.forEach(row=>row.sel.forEach(i=>{if(!owner.has(i))owner.set(i,row)}));
+ for(const row of rows){
+  const own=row.sel.filter(i=>owner.get(i)===row), its=own.map(i=>items[i]);
+  row.total=null;row.unit=null;row.note='';row.cls='';
+  if(!row.sel.length){row.note='غير موجودة في العروض';row.cls='bad';continue}
+  if(!own.length){row.note='السعر محسوب مع '+owner.get(row.sel[0]).name;row.cls='warn';continue}
+  const same=its.every(x=>x.up===its[0].up), sum=its.reduce((a,x)=>a+x.up,0);
+  if(its.length>1){row.total=its.length===row.q?sum:its.reduce((a,x)=>a+x.tp,0);
+   if(its.length!==row.q){row.note='راجع: عدد البنود المختارة غير كمية الـ BOQ';row.cls='warn'}}
+  else{row.total=its[0].up*row.q;
+   if(its[0].qty!==row.q){row.note=`كمية العرض ${its[0].qty} وكمية BOQ ${row.q}`;row.cls='warn'}}
+  if(same)row.unit=its[0].up;
+  if(norm(its[0].name)!==norm(row.name)){row.note+=(row.note?'، ':'')+'الاسم مختلف في العرض';row.cls='warn'}
+ }
+ return owner;
+}
+
+function render(){
+ const owner=calc(), extra=items.filter((_,i)=>!owner.has(i));
+ const boqTotal=rows.reduce((a,r)=>a+(r.total||0),0), offTotal=items.reduce((a,x)=>a+x.tp,0);
+ const label=i=>`${items[i].name} | ${money(items[i].up)}`;
+ const issues=rows.map((r,i)=>[r,i]).filter(([r])=>r.cls||r.sel.length>1);
+ let h=`<p><b>إجمالي BOQ: <bdi>${money(boqTotal)}</bdi></b> | إجمالي العروض: <bdi>${money(offTotal)}</bdi> | الفرق: <bdi>${money(offTotal-boqTotal)}</bdi></p>
+ <p>${offers.map(o=>`<bdi>${esc(o[0])}</bdi>: ${o[1]} بند`).join('<br>')}</p>
+ <h3>صفوف محتاجة مراجعة (${issues.length})</h3><div class="wrap"><table><tr><th>في BOQ</th><th>الملاحظة</th><th>البنود المختارة</th></tr>`;
+ for(const [r,n] of issues){
+  const key=norm(r.name);
+  // اقتراحات قريبة فقط، مفيش اختيار تلقائي
+  const opts=items.map((x,i)=>[dist(key,norm(x.name))+(owner.has(i)?.5:0),i]).sort((a,b)=>a[0]-b[0]);
+  h+=`<tr class="${r.cls}"><td><bdi>${esc(r.name)}</bdi> (×${r.q})<br><small>${esc(r.s.ws.name)} صف ${r.r}</small></td><td>${esc(r.note)}</td><td>
+  ${r.sel.map(i=>`<span class="chip">${esc(label(i))}<button data-r="${n}" data-del="${i}" aria-label="شيل">×</button></span>`).join('')}
+  <br><select data-r="${n}"><option value="">أضف بند من العرض (الأقرب فوق)</option>${opts.map(([,i])=>`<option value="${i}">${esc(label(i))}${owner.has(i)?' (مستخدم)':''}</option>`).join('')}</select></td></tr>`;
+ }
+ h+=`</table></div><h3>في العروض ومش في BOQ (${extra.length})</h3><div class="wrap"><table><tr><th>الاسم</th><th>السعر</th><th>الملف</th></tr>${extra.map(x=>`<tr><td><bdi>${esc(x.name)}</bdi></td><td>${money(x.tp)}</td><td><bdi>${esc(x.file)} #${x.no}</bdi></td></tr>`).join('')}</table></div>`;
+ $('out').innerHTML=h;$('save').disabled=false;
+}
+
+$('out').onchange=e=>{const s=e.target;if(s.tagName==='SELECT'&&s.value!==''){const r=rows[s.dataset.r],i=+s.value;if(!r.sel.includes(i))r.sel.push(i);render()}};
+$('out').onclick=e=>{const b=e.target.closest('[data-del]');if(b){const r=rows[b.dataset.r];r.sel=r.sel.filter(i=>i!==+b.dataset.del);render()}};
+
+$('go').onclick=async()=>{
+ const b=$('boq').files[0],p=[...$('pdfs').files];
+ $('out').innerHTML='';$('save').disabled=true;
+ if(!b||!p.length){$('msg').textContent='اختار شيت الـ BOQ وملف عرض واحد على الأقل.';return}
+ $('msg').textContent='بقرا الملفات...';
+ try{
+  if(/\.pdf$/i.test(b.name)){wb=await boqFromPdf(b);src=await wb.xlsx.writeBuffer()}
+  else{src=await b.arrayBuffer();wb=new ExcelJS.Workbook();await wb.xlsx.load(src)}
+  items=[];offers=[];
+  for(const f of p){const x=await readPdf(f);offers.push([f.name,x.length]);items.push(...x)}
+  readBoq();
+  if(!rows.length)throw Error('ملقتش أعمدة Item Description و Qty في الشيت.');
+  if(!items.length)throw Error('ملقتش جدول أسعار في الـ PDF. لو الملف صورة (scan) مش هيتقرا.');
+  autoMatch();render();
+  $('msg').textContent=`اتقرا من الـ BOQ عدد ${rows.length} صف.`+(/\.pdf$/i.test(b.name)?' راجع العدد على الأصل لأنه PDF.':'')+(offers.some(o=>!o[1])?' تنبيه: فيه ملف عرض متقراش منه أي بند.':'');
+ }catch(e){$('msg').textContent='حصلت مشكلة: '+e.message}
+};
+
+$('save').onclick=async()=>{
+ const owner=calc(), out=new ExcelJS.Workbook();
+ await out.xlsx.load(src);
+ const thin={style:'thin'},border={top:thin,bottom:thin,left:thin,right:thin};
+ const put=(c,v,color,bold)=>{c.value=v;c.style={border,font:{name:'Arial',bold:!!bold},alignment:{horizontal:'center',vertical:'middle',wrapText:true},numFmt:typeof v==='string'?'@':'#,##0.00',
+  ...(color&&{fill:{type:'pattern',pattern:'solid',fgColor:{argb:color}}})}};
+ for(const s of sheets){
+  const ws=out.getWorksheet(s.ws.name), k=s.col;
+  ['Unit Price','Total Price','Notes'].forEach((t,i)=>{put(ws.getCell(s.h,k+i),t,'FFD9E1F2',true);ws.getColumn(k+i).width=i<2?18:40});
+  let sum=0;
+  for(const r of rows.filter(r=>r.s===s)){
+   const col=r.cls==='bad'?'FFF8CBAD':r.cls==='warn'?'FFFFF2CC':null;
+   put(ws.getCell(r.r,k),r.unit??'',col);
+   const q=ws.getCell(r.r,r.qcol).address, u=ws.getCell(r.r,k).address;
+   put(ws.getCell(r.r,k+1),r.total===null?'':r.unit!==null&&r.total===r.unit*r.q?{formula:`${q}*${u}`,result:r.total}:r.total,col);
+   const ref=r.sel.map(i=>'#'+items[i].no+' '+items[i].name).join(', ');
+   put(ws.getCell(r.r,k+2),[ref,r.note].filter(Boolean).join(' | '),col);
+   sum+=r.total||0;
+  }
+  const L=ws.getColumn(k+1).letter;
+  put(ws.getCell(s.last+1,k),'TOTAL','FFD9E1F2',true);
+  put(ws.getCell(s.last+1,k+1),{formula:`SUM(${L}${s.h+1}:${L}${s.last})`,result:sum},'FFD9E1F2',true);
+ }
+ const n=out.addWorksheet('الملاحظات والفروقات',{views:[{rightToLeft:true}]});
+ n.columns=[{width:50},{width:30},{width:70}];
+ n.addRow(['اللوحة','المكان / السعر','الملاحظة']).font={bold:true};
+ rows.filter(r=>r.cls).forEach(r=>n.addRow([r.name,`${r.s.ws.name} - صف ${r.r}`,r.note+(r.sel.length?' ('+r.sel.map(i=>items[i].name).join(', ')+')':'')]));
+ items.forEach((x,i)=>{if(!owner.has(i))n.addRow([x.name,x.tp,`في العرض ومش في BOQ (${x.file} #${x.no})`])});
+ const a=document.createElement('a');
+ a.href=URL.createObjectURL(new Blob([await out.xlsx.writeBuffer()]));
+ a.download=$('boq').files[0].name.replace(/\.(xlsx|pdf)$/i,'')+' - Priced.xlsx';a.click();
+};
+</script></body></html>
